@@ -12,15 +12,33 @@ internal class PcmFile private constructor(private val file: File) {
     private val raf = RandomAccessFile(file, "rw")
     private val channel: FileChannel = raf.channel
     private var written = 0L
+    private val pending = ByteBuffer.allocate(256 * 1024)
 
     fun append(bytes: ByteArray, length: Int) {
-        val buffer = ByteBuffer.wrap(bytes, 0, length)
-        while (buffer.hasRemaining()) {
-            written += channel.write(buffer, written)
+        require(length in 0..bytes.size)
+        var offset = 0
+        while (offset < length) {
+            val count = minOf(length - offset, pending.remaining())
+            pending.put(bytes, offset, count)
+            offset += count
+            if (!pending.hasRemaining()) {
+                flush()
+            }
         }
     }
 
-    fun mapWritten(): MappedByteBuffer = channel.map(FileChannel.MapMode.READ_ONLY, 0, written)
+    private fun flush() {
+        pending.flip()
+        while (pending.hasRemaining()) {
+            written += channel.write(pending, written)
+        }
+        pending.clear()
+    }
+
+    fun mapWritten(): MappedByteBuffer {
+        flush()
+        return channel.map(FileChannel.MapMode.READ_ONLY, 0, written)
+    }
 
     fun delete() {
         try {

@@ -125,6 +125,19 @@ class SoundFileWriterTest {
         } finally {
             extractor.release()
         }
+
+        // Exercise many input/output batches and PCM buffer flushes, including the final tail.
+        val decoded = TestAudio.load(out).also { soundFiles.add(it) }
+        assertEquals(2, decoded.channels)
+        assertEquals(SAMPLE_RATE, decoded.sampleRate)
+        assertTrue(
+            "decoded samples ${decoded.numSamples}",
+            abs(decoded.numSamples - numFrames * FRAME) <= 4 * FRAME,
+        )
+        assertEquals(
+            (decoded.numSamples + FRAME - 1) / FRAME,
+            decoded.frameGains!!.size,
+        )
     }
 
     @Test(expected = IOException::class)

@@ -32,18 +32,23 @@ internal class AudioDecoder(
     fun run(): Boolean {
         var finished = false
         while (!finished && !canceled) {
-            if (!doneReading) {
-                feedInput()
+            // Fill available input slots without waiting for one output per input packet.
+            // Bound each batch so output and cancellation are serviced regularly.
+            var fed = 0
+            while (!doneReading && !canceled && fed < MAX_INPUT_BATCH && feedInput()) {
+                fed++
             }
-            finished = !canceled && drainOutput()
+            if (!canceled) {
+                finished = drainOutput(if (fed == 0) IDLE_TIMEOUT_US else 0L)
+            }
         }
         return !canceled
     }
 
-    private fun feedInput() {
-        val inputIndex = codec.dequeueInputBuffer(TIMEOUT_US)
+    private fun feedInput(): Boolean {
+        val inputIndex = codec.dequeueInputBuffer(0L)
         val inputBuffer =
-            (if (inputIndex >= 0) codec.getInputBuffer(inputIndex) else null) ?: return
+            (if (inputIndex >= 0) codec.getInputBuffer(inputIndex) else null) ?: return false
         inputBuffer.clear()
         val sampleSize = extractor.readSampleData(inputBuffer, 0)
         when {
@@ -69,37 +74,50 @@ internal class AudioDecoder(
             }
         }
         firstSampleData = false
+        return true
     }
 
     // Returns true at the end of the stream.
-    private fun drainOutput(): Boolean {
-        val outputIndex = codec.dequeueOutputBuffer(info, TIMEOUT_US)
-        return when {
-            outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                val format = codec.outputFormat
-                outputFormat = format
-                Log.d(TAG, "Decoder output format: $format")
-                false
-            }
+    private fun drainOutput(timeoutUs: Long): Boolean {
+        var waitUs = timeoutUs
+        repeat(MAX_OUTPUT_BATCH) {
+            val outputIndex = codec.dequeueOutputBuffer(info, waitUs)
+            waitUs = 0L
+            when {
+                outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val format = codec.outputFormat
+                    outputFormat = format
+                    Log.d(TAG, "Decoder output format: $format")
+                }
 
-            outputIndex >= 0 -> {
-                readOutput(outputIndex)
-            }
+                outputIndex >= 0 -> {
+                    if (readOutput(outputIndex)) {
+                        return true
+                    }
+                }
 
-            // Some devices never flag the end of stream; stop once output dries up.
-            else -> {
-                doneReading && SystemClock.uptimeMillis() - inputDoneAt > EOS_TIMEOUT_MS
+                // Some devices never flag the end of stream; stop once output dries up.
+                else -> {
+                    return doneReading &&
+                        SystemClock.uptimeMillis() - inputDoneAt > EOS_TIMEOUT_MS
+                }
             }
         }
+        return false
     }
 
     private fun readOutput(outputIndex: Int): Boolean {
         // Release every buffer, including empty ones, or the codec runs out of them.
-        val outputBuffer = codec.getOutputBuffer(outputIndex)
-        if (outputBuffer != null && info.size > 0) {
-            write(outputBuffer)
+        try {
+            val outputBuffer = codec.getOutputBuffer(outputIndex)
+            if (outputBuffer != null && info.size > 0) {
+                outputBuffer.position(info.offset)
+                outputBuffer.limit(info.offset + info.size)
+                write(outputBuffer)
+            }
+        } finally {
+            codec.releaseOutputBuffer(outputIndex, false)
         }
-        codec.releaseOutputBuffer(outputIndex, false)
         if (doneReading) {
             inputDoneAt = SystemClock.uptimeMillis()
         }
@@ -116,7 +134,9 @@ internal class AudioDecoder(
 
     private companion object {
         const val TAG = "AudioDecoder"
-        const val TIMEOUT_US = 100L
+        const val IDLE_TIMEOUT_US = 1000L
+        const val MAX_INPUT_BATCH = 16
+        const val MAX_OUTPUT_BATCH = 16
         const val AAC_CONFIG_SIZE = 2
         const val EOS_TIMEOUT_MS = 2000L
     }

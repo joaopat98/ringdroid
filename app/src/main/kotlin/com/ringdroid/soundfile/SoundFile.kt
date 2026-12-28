@@ -3,6 +3,8 @@ package com.ringdroid.soundfile
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.os.SystemClock
+import android.util.Log
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.ByteBuffer
@@ -81,17 +83,22 @@ class SoundFile private constructor() {
             codec.configure(format, null, null, 0)
             codec.start()
 
-            // The container duration only sizes the initial buffer; decoding runs to end of stream.
+            // Decode to end of stream, regardless of the duration reported by the container.
             val pcm = PcmFile.create(cacheDir)
             pcmFile = pcm
             val decoder =
                 AudioDecoder(extractor, codec, mime == AAC_MIME, fileSize, progressListener, pcm)
+            val decodeStarted = SystemClock.elapsedRealtime()
             if (decoder.run()) {
+                val decodeMs = SystemClock.elapsedRealtime() - decodeStarted
                 decoder.outputFormat?.let {
                     sampleRate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     channels = it.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                 }
+                val waveformStarted = SystemClock.elapsedRealtime()
                 useDecoded(pcm.mapWritten(), fileSize)
+                val waveformMs = SystemClock.elapsedRealtime() - waveformStarted
+                Log.d("SoundFile", "Load timing: decode=${decodeMs}ms, waveform=${waveformMs}ms")
             }
         } finally {
             if (codec != null) {
