@@ -123,8 +123,10 @@ internal class SoundLoader(
         val timings = viewModel.loadTimings
         timings.measure(Stage.DISPLAY) { callbacks.onLoaded() }
         timings?.finish()
-        timings?.report()?.let {
-            reportDialog = LoadReportDialog(activity, it).also { dialog -> dialog.show() }
+        if (!activity.isFinishing && !activity.isDestroyed) {
+            timings?.report()?.let {
+                reportDialog = LoadReportDialog(activity, it).also { dialog -> dialog.show() }
+            }
         }
     }
 

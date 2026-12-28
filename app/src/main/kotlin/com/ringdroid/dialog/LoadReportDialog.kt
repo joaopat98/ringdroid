@@ -16,7 +16,7 @@ internal class LoadReportDialog(context: Context, report: String) {
             .setPositiveButton(android.R.string.ok, null)
             .setNeutralButton(android.R.string.copy) { _, _ ->
                 context.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("Loading timings", text))
+                    ?.setPrimaryClip(ClipData.newPlainText("Loading timings", text))
             }.create()
 
     fun show() {
