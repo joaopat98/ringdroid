@@ -18,7 +18,6 @@ internal class AudioDecoder(
     private val fileSize: Long,
     private val listener: SoundFile.ProgressListener?,
     private val pcm: PcmFile,
-    private val timings: LoadTimings? = null,
 ) {
     /** The decoder's output format, if it reported one. */
     var outputFormat: MediaFormat? = null
@@ -31,9 +30,11 @@ internal class AudioDecoder(
     private var firstSampleData = true
     private var inputDoneAt = 0L
     private var canceled = false
+    private var timings: LoadTimings? = null
 
     /** Decodes to the end of the stream. Returns false if the listener canceled. */
-    fun run(): Boolean {
+    fun run(timings: LoadTimings? = null): Boolean {
+        this.timings = timings
         var finished = false
         while (!finished && !canceled) {
             // Fill available input slots without waiting for one output per input packet.

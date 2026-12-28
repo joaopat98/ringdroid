@@ -120,10 +120,9 @@ class SoundFile private constructor(private val timings: LoadTimings? = null) {
                 fileSize,
                 progressListener,
                 pcm,
-                timings,
             )
         val decodeStarted = SystemClock.elapsedRealtime()
-        if (decoder.run()) {
+        if (decoder.run(timings)) {
             val decodeMs = SystemClock.elapsedRealtime() - decodeStarted
             decoder.outputFormat?.let {
                 sampleRate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE)
