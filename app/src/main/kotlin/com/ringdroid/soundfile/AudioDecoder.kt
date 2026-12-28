@@ -35,7 +35,10 @@ internal class AudioDecoder(
             // Fill available input slots without waiting for one output per input packet.
             // Bound each batch so output and cancellation are serviced regularly.
             var fed = 0
-            while (!doneReading && !canceled && fed < MAX_INPUT_BATCH && feedInput()) {
+            while (!doneReading && !canceled && fed < MAX_INPUT_BATCH) {
+                if (!feedInput()) {
+                    break
+                }
                 fed++
             }
             if (!canceled) {
@@ -80,9 +83,13 @@ internal class AudioDecoder(
     // Returns true at the end of the stream.
     private fun drainOutput(timeoutUs: Long): Boolean {
         var waitUs = timeoutUs
-        repeat(MAX_OUTPUT_BATCH) {
+        var drained = 0
+        var available = true
+        var finished = false
+        while (drained < MAX_OUTPUT_BATCH && available && !finished) {
             val outputIndex = codec.dequeueOutputBuffer(info, waitUs)
             waitUs = 0L
+            drained++
             when {
                 outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     val format = codec.outputFormat
@@ -91,19 +98,18 @@ internal class AudioDecoder(
                 }
 
                 outputIndex >= 0 -> {
-                    if (readOutput(outputIndex)) {
-                        return true
-                    }
+                    finished = readOutput(outputIndex)
                 }
 
                 // Some devices never flag the end of stream; stop once output dries up.
                 else -> {
-                    return doneReading &&
-                        SystemClock.uptimeMillis() - inputDoneAt > EOS_TIMEOUT_MS
+                    available = false
+                    finished =
+                        doneReading && SystemClock.uptimeMillis() - inputDoneAt > EOS_TIMEOUT_MS
                 }
             }
         }
-        return false
+        return finished
     }
 
     private fun readOutput(outputIndex: Int): Boolean {
