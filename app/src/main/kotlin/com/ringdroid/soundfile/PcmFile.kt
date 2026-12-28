@@ -12,7 +12,7 @@ internal class PcmFile private constructor(private val file: File) {
     private val raf = RandomAccessFile(file, "rw")
     private val channel: FileChannel = raf.channel
     private var written = 0L
-    private val pending = ByteBuffer.allocate(256 * 1024)
+    private val pending = ByteBuffer.allocate(BUFFER_SIZE)
 
     fun append(bytes: ByteArray, length: Int) {
         require(length in 0..bytes.size)
@@ -55,6 +55,7 @@ internal class PcmFile private constructor(private val file: File) {
     companion object {
         private const val TAG = "PcmFile"
         private const val PREFIX = "ringdroid_pcm_"
+        private const val BUFFER_SIZE = 256 * 1024
 
         // Temp files in use by this process; any other ones were left behind by a killed process.
         private val activeFiles = mutableSetOf<File>()
