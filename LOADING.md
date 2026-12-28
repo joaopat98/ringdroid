@@ -1,5 +1,22 @@
 # Long audio loading
 
+## Diagnostic APK
+
+The `diagnose-aac-loading` branch builds a separate **Ringdroid Diagnostics** app
+(`org.thayyil.ringdroid.diagnostic`). After a file loads, a dialog shows the
+decoder name and wall time spent resolving the source, reading metadata,
+opening the decoder, reading packets, calling decoder input/output, copying and
+writing PCM, scanning the waveform, creating playback, and building the display.
+Use **Copy** in that dialog to share the report. No file names or audio are
+included, and the app does not upload the report.
+
+These are elapsed call times, including time blocked waiting for the codec, not
+CPU usage inside codec worker threads. Small measurement overhead is included
+in the total. The diagnostic build does not change codec selection or promise a
+speedup. Release builds do not collect or display this detailed report.
+
+## Loading optimizations
+
 This fork experiments with reducing the time needed to open long AAC recordings.
 It batches available decoder input and output buffers rather than waiting for an
 output after each compressed packet, and combines small PCM writes into 256 KiB
@@ -13,8 +30,8 @@ and editing during loading are not implemented. Performance on a Nothing Phone
 
 1. Build the original upstream commit `a48032f` and time opening the same local
    20-minute AAC file. Keep the original file unchanged for both measurements.
-2. Install this branch's debug APK. Its application ID ends in `.dev`, so it can
-   coexist with the released application.
+2. Install this branch's debug APK. Its separate application ID lets it coexist
+   with the released application.
 3. Time opening that same file, repeat several times, and compare the medians.
    Keep the source location and phone conditions the same for both builds.
 4. Check playback near the beginning and end, export a short selection, and try

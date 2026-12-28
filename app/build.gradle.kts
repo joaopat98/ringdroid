@@ -30,7 +30,8 @@ android {
         }
 
         getByName("debug") {
-            applicationIdSuffix = ".dev"
+            applicationIdSuffix = ".diagnostic"
+            versionNameSuffix = "-loading-diagnostics"
         }
     }
 

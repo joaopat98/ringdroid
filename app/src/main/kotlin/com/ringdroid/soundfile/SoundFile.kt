@@ -5,6 +5,9 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.SystemClock
 import android.util.Log
+import com.ringdroid.util.LoadTimings
+import com.ringdroid.util.LoadTimings.Stage
+import com.ringdroid.util.measure
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.ByteBuffer
@@ -18,7 +21,7 @@ import kotlin.math.sqrt
  * Decoded 16-bit PCM audio, either decoded from a file into a memory-mapped temp file or recorded
  * from the microphone. Samples are interleaved: {s1c1, s1c2, ..., s1cM, s2c1, ...}.
  */
-class SoundFile private constructor() {
+class SoundFile private constructor(private val timings: LoadTimings? = null) {
     /** Return true from [reportProgress] to cancel loading or stop recording. */
     fun interface ProgressListener {
         // Loading reports a fraction between 0 and 1; recording reports elapsed seconds.
@@ -75,6 +78,7 @@ class SoundFile private constructor() {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
+            val setupStarted = timings?.now() ?: 0L
             val format = selectAudioTrack(extractor, inputFile)
             channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -82,24 +86,10 @@ class SoundFile private constructor() {
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, null, null, 0)
             codec.start()
+            timings?.codecName = codec.name
+            timings?.record(Stage.SETUP, setupStarted)
 
-            // Decode to end of stream, regardless of the duration reported by the container.
-            val pcm = PcmFile.create(cacheDir)
-            pcmFile = pcm
-            val decoder =
-                AudioDecoder(extractor, codec, mime == AAC_MIME, fileSize, progressListener, pcm)
-            val decodeStarted = SystemClock.elapsedRealtime()
-            if (decoder.run()) {
-                val decodeMs = SystemClock.elapsedRealtime() - decodeStarted
-                decoder.outputFormat?.let {
-                    sampleRate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                    channels = it.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                }
-                val waveformStarted = SystemClock.elapsedRealtime()
-                useDecoded(pcm.mapWritten(), fileSize)
-                val waveformMs = SystemClock.elapsedRealtime() - waveformStarted
-                Log.d("SoundFile", "Load timing: decode=${decodeMs}ms, waveform=${waveformMs}ms")
-            }
+            decodeToFile(cacheDir, extractor, codec, mime, fileSize)
         } finally {
             if (codec != null) {
                 try {
@@ -109,6 +99,40 @@ class SoundFile private constructor() {
                 codec.release()
             }
             extractor.release()
+        }
+    }
+
+    private fun decodeToFile(
+        cacheDir: File,
+        extractor: MediaExtractor,
+        codec: MediaCodec,
+        mime: String,
+        fileSize: Long,
+    ) {
+        // Decode to end of stream, regardless of the duration reported by the container.
+        val pcm = PcmFile.create(cacheDir)
+        pcmFile = pcm
+        val decoder =
+            AudioDecoder(
+                extractor,
+                codec,
+                mime == AAC_MIME,
+                fileSize,
+                progressListener,
+                pcm,
+                timings,
+            )
+        val decodeStarted = SystemClock.elapsedRealtime()
+        if (decoder.run()) {
+            val decodeMs = SystemClock.elapsedRealtime() - decodeStarted
+            decoder.outputFormat?.let {
+                sampleRate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                channels = it.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            }
+            val waveformStarted = SystemClock.elapsedRealtime()
+            timings.measure(Stage.WAVEFORM) { useDecoded(pcm.mapWritten(), fileSize) }
+            val waveformMs = SystemClock.elapsedRealtime() - waveformStarted
+            Log.d("SoundFile", "Load timing: decode=${decodeMs}ms, waveform=${waveformMs}ms")
         }
     }
 
@@ -182,6 +206,13 @@ class SoundFile private constructor() {
             cacheDir: File,
             fileName: String,
             progressListener: ProgressListener?,
+        ): SoundFile? = createTimed(cacheDir, fileName, progressListener, null)
+
+        internal fun createTimed(
+            cacheDir: File,
+            fileName: String,
+            progressListener: ProgressListener?,
+            timings: LoadTimings?,
         ): SoundFile? {
             val file = File(fileName)
             if (!file.exists()) {
@@ -190,7 +221,7 @@ class SoundFile private constructor() {
             if (!isFilenameSupported(file.name.lowercase(Locale.ROOT))) {
                 return null
             }
-            val soundFile = SoundFile()
+            val soundFile = SoundFile(timings)
             soundFile.progressListener = progressListener
             var loaded = false
             try {

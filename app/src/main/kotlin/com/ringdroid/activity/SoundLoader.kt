@@ -5,9 +5,12 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import com.ringdroid.R
+import com.ringdroid.dialog.LoadReportDialog
 import com.ringdroid.dialog.LoadingDialog
 import com.ringdroid.dialog.RecordingDialog
+import com.ringdroid.util.LoadTimings.Stage
 import com.ringdroid.util.PermissionUtils
+import com.ringdroid.util.measure
 import com.ringdroid.viewmodel.EditorViewModel
 import com.ringdroid.viewmodel.EditorViewModel.Task
 
@@ -32,6 +35,7 @@ internal class SoundLoader(
     private val viewModel by viewModelLazy
     private var loadingDialog: LoadingDialog? = null
     private var recordingDialog: RecordingDialog? = null
+    private var reportDialog: LoadReportDialog? = null
     private val micPermissionLauncher =
         activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) {
             if (PermissionUtils.hasMicPermissions(activity)) {
@@ -100,6 +104,8 @@ internal class SoundLoader(
         loadingDialog = null
         recordingDialog?.dismiss()
         recordingDialog = null
+        reportDialog?.dismiss()
+        reportDialog = null
     }
 
     override fun onProgress(value: Double) {
@@ -114,7 +120,12 @@ internal class SoundLoader(
 
     override fun onLoaded() {
         dismissDialogs()
-        callbacks.onLoaded()
+        val timings = viewModel.loadTimings
+        timings.measure(Stage.DISPLAY) { callbacks.onLoaded() }
+        timings?.finish()
+        timings?.report()?.let {
+            reportDialog = LoadReportDialog(activity, it).also { dialog -> dialog.show() }
+        }
     }
 
     override fun onFailed(cause: Throwable?, message: CharSequence) {

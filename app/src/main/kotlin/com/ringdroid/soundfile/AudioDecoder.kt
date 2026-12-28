@@ -5,6 +5,9 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.SystemClock
 import android.util.Log
+import com.ringdroid.util.LoadTimings
+import com.ringdroid.util.LoadTimings.Stage
+import com.ringdroid.util.measure
 import java.nio.ByteBuffer
 
 /** Feeds an extractor's selected track through a started codec into a [PcmFile]. */
@@ -15,6 +18,7 @@ internal class AudioDecoder(
     private val fileSize: Long,
     private val listener: SoundFile.ProgressListener?,
     private val pcm: PcmFile,
+    private val timings: LoadTimings? = null,
 ) {
     /** The decoder's output format, if it reported one. */
     var outputFormat: MediaFormat? = null
@@ -49,29 +53,44 @@ internal class AudioDecoder(
     }
 
     private fun feedInput(): Boolean {
-        val inputIndex = codec.dequeueInputBuffer(0L)
+        val inputIndex = timings.measure(Stage.INPUT) { codec.dequeueInputBuffer(0L) }
         val inputBuffer =
-            (if (inputIndex >= 0) codec.getInputBuffer(inputIndex) else null) ?: return false
+            timings.measure(Stage.INPUT) {
+                if (inputIndex >= 0) codec.getInputBuffer(inputIndex) else null
+            } ?: return false
         inputBuffer.clear()
-        val sampleSize = extractor.readSampleData(inputBuffer, 0)
+        val sampleSize = timings.measure(Stage.EXTRACTOR) {
+            extractor.readSampleData(inputBuffer, 0)
+        }
         when {
             firstSampleData && isAac && sampleSize == AAC_CONFIG_SIZE -> {
                 // Some devices (e.g. Samsung S3) crash when given the 2-byte AAC config
                 // that the codec has already been configured with, so skip it.
-                extractor.advance()
+                timings.measure(Stage.EXTRACTOR) { extractor.advance() }
                 totalSizeRead += sampleSize
-                codec.queueInputBuffer(inputIndex, 0, 0, 0, 0)
+                timings.measure(Stage.INPUT) { codec.queueInputBuffer(inputIndex, 0, 0, 0, 0) }
             }
 
             sampleSize < 0 -> {
-                codec.queueInputBuffer(inputIndex, 0, 0, -1, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                timings.measure(Stage.INPUT) {
+                    codec.queueInputBuffer(
+                        inputIndex,
+                        0,
+                        0,
+                        -1,
+                        MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                    )
+                }
                 doneReading = true
                 inputDoneAt = SystemClock.uptimeMillis()
             }
 
             else -> {
-                codec.queueInputBuffer(inputIndex, 0, sampleSize, extractor.sampleTime, 0)
-                extractor.advance()
+                val time = timings.measure(Stage.EXTRACTOR) { extractor.sampleTime }
+                timings.measure(Stage.INPUT) {
+                    codec.queueInputBuffer(inputIndex, 0, sampleSize, time, 0)
+                }
+                timings.measure(Stage.EXTRACTOR) { extractor.advance() }
                 totalSizeRead += sampleSize
                 canceled = listener?.reportProgress(totalSizeRead.toDouble() / fileSize) == true
             }
@@ -87,7 +106,8 @@ internal class AudioDecoder(
         var available = true
         var finished = false
         while (drained < MAX_OUTPUT_BATCH && available && !finished) {
-            val outputIndex = codec.dequeueOutputBuffer(info, waitUs)
+            val outputIndex =
+                timings.measure(Stage.OUTPUT) { codec.dequeueOutputBuffer(info, waitUs) }
             waitUs = 0L
             drained++
             when {
@@ -115,14 +135,14 @@ internal class AudioDecoder(
     private fun readOutput(outputIndex: Int): Boolean {
         // Release every buffer, including empty ones, or the codec runs out of them.
         try {
-            val outputBuffer = codec.getOutputBuffer(outputIndex)
+            val outputBuffer = timings.measure(Stage.OUTPUT) { codec.getOutputBuffer(outputIndex) }
             if (outputBuffer != null && info.size > 0) {
                 outputBuffer.position(info.offset)
                 outputBuffer.limit(info.offset + info.size)
-                write(outputBuffer)
+                timings.measure(Stage.PCM) { write(outputBuffer) }
             }
         } finally {
-            codec.releaseOutputBuffer(outputIndex, false)
+            timings.measure(Stage.OUTPUT) { codec.releaseOutputBuffer(outputIndex, false) }
         }
         if (doneReading) {
             inputDoneAt = SystemClock.uptimeMillis()

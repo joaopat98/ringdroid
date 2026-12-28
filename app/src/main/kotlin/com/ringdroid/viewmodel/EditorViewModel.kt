@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
+import com.ringdroid.BuildConfig
 import com.ringdroid.R
 import com.ringdroid.data.EditorSelection
 import com.ringdroid.data.SongMetadataReader
@@ -12,8 +13,11 @@ import com.ringdroid.soundfile.SamplePlayer
 import com.ringdroid.soundfile.SoundFile
 import com.ringdroid.soundfile.SoundRecorder
 import com.ringdroid.util.ListenerEvents
+import com.ringdroid.util.LoadTimings
+import com.ringdroid.util.LoadTimings.Stage
 import com.ringdroid.util.RingdroidUtils
 import com.ringdroid.util.errorText
+import com.ringdroid.util.measure
 import java.io.File
 import java.io.IOException
 
@@ -69,20 +73,29 @@ internal class EditorViewModel(application: Application) : AndroidViewModel(appl
     @Volatile private var lastProgressTime = 0L
 
     private var cleared = false
+    var loadTimings: LoadTimings? = null
+        private set
 
     /** Resolves [data] to a file, reads its tags and decodes it in the background. */
     fun load(data: Uri) {
+        loadTimings = if (BuildConfig.DEBUG) LoadTimings() else null
         var file: File? = null
         runJob(Task.LOADING, R.string.read_error, { SourceFiles.unsupportedMessage(app, file) }) {
-            val resolved = SourceFiles.resolve(app, data) ?: throw IOException("Cannot open $data")
+            val resolved = loadTimings.measure(Stage.SOURCE) { SourceFiles.resolve(app, data) }
+                ?: throw IOException("Cannot open $data")
             file = resolved
-            val metadata = SongMetadataReader(resolved.path)
+            val metadata = loadTimings.measure(Stage.METADATA) { SongMetadataReader(resolved.path) }
             events.post {
                 songTitle = metadata.title
                 songArtist = metadata.artist
                 it.onMetadata()
             }
-            SoundFile.create(app.cacheDir, resolved.absolutePath, ::reportProgress)
+            SoundFile.createTimed(
+                app.cacheDir,
+                resolved.absolutePath,
+                ::reportProgress,
+                loadTimings,
+            )
         }
     }
 
@@ -130,7 +143,7 @@ internal class EditorViewModel(application: Application) : AndroidViewModel(appl
                     }
 
                     else -> {
-                        deliver(sound, SamplePlayer(sound))
+                        deliver(sound, loadTimings.measure(Stage.PLAYER) { SamplePlayer(sound) })
                     }
                 }
             } catch (e: IOException) {
