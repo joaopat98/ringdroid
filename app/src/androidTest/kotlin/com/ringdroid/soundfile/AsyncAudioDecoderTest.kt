@@ -171,8 +171,15 @@ class AsyncAudioDecoderTest {
         batching: Boolean = true,
         timings: LoadTimings? = null,
         file: File = aac,
-    ): SoundFile = SoundFile.createTimed(dir, file.path, null, timings, asynchronous, batching)!!
-        .also { sounds.add(it) }
+    ): SoundFile {
+        val mode = when {
+            !asynchronous -> DecodeMode.POLLING
+            batching -> DecodeMode.BATCHED
+            else -> DecodeMode.CALLBACKS
+        }
+        return SoundFile.createTimed(dir, file.path, null, timings, mode)!!
+            .also { sounds.add(it) }
+    }
 
     private fun samples(sound: SoundFile): ShortArray =
         ShortArray(sound.samples!!.remaining()).also { sound.samples!!.get(it) }

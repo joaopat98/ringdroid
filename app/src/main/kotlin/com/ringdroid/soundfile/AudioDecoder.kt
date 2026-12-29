@@ -42,15 +42,16 @@ internal class AudioDecoder(
     fun run(
         format: MediaFormat,
         timings: LoadTimings? = null,
-        asynchronous: Boolean = true,
-        batching: Boolean = true,
+        mode: DecodeMode = DecodeMode.BATCHED,
     ): Boolean {
         this.timings = timings
         output.timings = timings
-        val useCallbacks = isAac && asynchronous
+        val useCallbacks = isAac && mode != DecodeMode.POLLING
         timings?.decoderMode = if (useCallbacks) "Asynchronous callbacks" else "Polling"
         return if (useCallbacks) {
-            if (batching && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            if (mode == DecodeMode.BATCHED &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
+            ) {
                 val groupedOutput = codec.codecInfo.getCapabilitiesForType(AAC_MIME)
                     .isFeatureSupported(CodecCapabilities.FEATURE_MultipleFrames)
                 AacInputBatch.configure(format, groupedOutput)

@@ -23,8 +23,7 @@ import kotlin.math.sqrt
  */
 class SoundFile private constructor(
     private val timings: LoadTimings? = null,
-    private val asynchronous: Boolean = true,
-    private val batching: Boolean = true,
+    private val mode: DecodeMode = DecodeMode.BATCHED,
 ) {
     /** Return true from [reportProgress] to cancel loading or stop recording. */
     fun interface ProgressListener {
@@ -124,7 +123,7 @@ class SoundFile private constructor(
                 pcm,
             )
         val decodeStarted = SystemClock.elapsedRealtime()
-        if (decoder.run(format, timings, asynchronous, batching)) {
+        if (decoder.run(format, timings, mode)) {
             val decodeMs = SystemClock.elapsedRealtime() - decodeStarted
             decoder.outputFormat?.let {
                 sampleRate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -214,8 +213,7 @@ class SoundFile private constructor(
             fileName: String,
             progressListener: ProgressListener?,
             timings: LoadTimings?,
-            asynchronous: Boolean = true,
-            batching: Boolean = true,
+            mode: DecodeMode = DecodeMode.BATCHED,
         ): SoundFile? {
             val file = File(fileName)
             if (!file.exists()) {
@@ -224,7 +222,7 @@ class SoundFile private constructor(
             if (!isFilenameSupported(file.name.lowercase(Locale.ROOT))) {
                 return null
             }
-            val soundFile = SoundFile(timings, asynchronous, batching)
+            val soundFile = SoundFile(timings, mode)
             soundFile.progressListener = progressListener
             var loaded = false
             try {
