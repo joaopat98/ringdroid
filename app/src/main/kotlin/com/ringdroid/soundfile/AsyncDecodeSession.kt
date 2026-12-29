@@ -9,6 +9,7 @@ import com.ringdroid.util.LoadTimings
 import com.ringdroid.util.LoadTimings.Stage
 import com.ringdroid.util.measure
 import java.io.IOException
+import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 
 /** Serializes extractor, codec and PCM access on one callback thread, without buffer polling. */
@@ -38,6 +39,14 @@ internal class AsyncDecodeSession(private val codec: MediaCodec, decoder: AudioD
                 info: MediaCodec.BufferInfo,
             ) = handle {
                 if (decoder.readOutput(index, info)) complete(true)
+            }
+
+            override fun onOutputBuffersAvailable(
+                codec: MediaCodec,
+                index: Int,
+                infos: ArrayDeque<MediaCodec.BufferInfo>,
+            ) = handle {
+                if (decoder.readOutput(index, infos)) complete(true)
             }
 
             override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) = handle {

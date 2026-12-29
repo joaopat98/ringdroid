@@ -1,5 +1,24 @@
 # Long audio loading
 
+## Batched AAC test
+
+The `batch-aac-loading` branch builds **Ringdroid Batched AAC**, a separate app
+(`org.thayyil.ringdroid.batchdiagnostic`). On Android 15/API 35 and newer it packs
+up to 32 complete AAC access units into one `queueInputBuffers` call. Packet
+boundaries and timestamps are retained. The final partial batch includes an EOS
+marker, and packets never span input buffers. The requested input buffer size
+is at least 64 KiB; the actual capacity determines how many packets fit.
+
+When the codec advertises multiple-frame support, output batching is requested
+with a 256 KiB maximum and 128 KiB threshold. A grouped output buffer is obtained
+and released once, while each access unit's valid bytes are copied in order.
+The report includes packet, submission and output-buffer counts to confirm that
+batching actually happened. Older Android versions keep single-packet callbacks.
+
+Android 14 and 16 emulator tests cover both paths. They compare PCM and waveform
+data with polling for M4A and raw ADTS AAC, exercise buffer-capacity boundaries,
+check final partial batches, and verify cancellation and failure cleanup.
+
 ## Asynchronous AAC test
 
 The `async-aac-loading` branch builds **Ringdroid Async AAC**, a separate app

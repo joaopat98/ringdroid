@@ -1,14 +1,18 @@
 package com.ringdroid.soundfile
 
 import android.media.MediaCodec
+import android.media.MediaCodecInfo.CodecCapabilities
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.RequiresApi
 import com.ringdroid.util.LoadTimings
 import com.ringdroid.util.LoadTimings.Stage
 import com.ringdroid.util.measure
 import java.nio.ByteBuffer
+import java.util.ArrayDeque
 
 /** Feeds an extractor's selected track through a codec into a [PcmFile]. */
 internal class AudioDecoder(
@@ -17,13 +21,14 @@ internal class AudioDecoder(
     private val isAac: Boolean,
     private val fileSize: Long,
     private val listener: SoundFile.ProgressListener?,
-    private val pcm: PcmFile,
+    pcm: PcmFile,
 ) {
     /** The decoder's output format, if it reported one. */
     var outputFormat: MediaFormat? = null
 
     private val info = MediaCodec.BufferInfo()
-    private var chunk = ByteArray(0)
+    private val output = DecodedPcmOutput(codec, pcm)
+    private var batch: AacInputBatch? = null
     private var totalSizeRead = 0L
     var doneReading = false
         private set
@@ -38,11 +43,21 @@ internal class AudioDecoder(
         format: MediaFormat,
         timings: LoadTimings? = null,
         asynchronous: Boolean = true,
+        batching: Boolean = true,
     ): Boolean {
         this.timings = timings
+        output.timings = timings
         val useCallbacks = isAac && asynchronous
         timings?.decoderMode = if (useCallbacks) "Asynchronous callbacks" else "Polling"
         return if (useCallbacks) {
+            if (batching && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                val groupedOutput = codec.codecInfo.getCapabilitiesForType(AAC_MIME)
+                    .isFeatureSupported(CodecCapabilities.FEATURE_MultipleFrames)
+                AacInputBatch.configure(format, groupedOutput)
+                batch = AacInputBatch(extractor)
+                timings?.decoderMode = "Asynchronous AAC batches (up to 32 packets)"
+                timings?.groupedOutputRequested = groupedOutput
+            }
             AsyncDecodeSession(codec, this).run(format, timings)
         } else {
             timings.measure(Stage.SETUP) {
@@ -81,6 +96,29 @@ internal class AudioDecoder(
     fun feedInput(inputIndex: Int): Boolean {
         val inputBuffer =
             timings.measure(Stage.INPUT_ACCESS) { codec.getInputBuffer(inputIndex) } ?: return false
+        val batch = batch
+        if (batch != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            feedBatch(inputIndex, inputBuffer, batch)
+        } else {
+            feedSingle(inputIndex, inputBuffer)
+        }
+        return true
+    }
+
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private fun feedBatch(inputIndex: Int, buffer: ByteBuffer, batch: AacInputBatch) {
+        val result = batch.fill(buffer, timings) { bytes ->
+            totalSizeRead += bytes
+            checkCanceled()
+        }
+        if (!result.canceled) {
+            timings.measure(Stage.INPUT_QUEUE) { codec.queueInputBuffers(inputIndex, batch.infos) }
+            timings?.recordInput(result.packets)
+        }
+        doneReading = result.ended
+    }
+
+    private fun feedSingle(inputIndex: Int, inputBuffer: ByteBuffer) {
         inputBuffer.clear()
         val sampleSize = timings.measure(Stage.EXTRACTOR) {
             extractor.readSampleData(inputBuffer, 0)
@@ -120,8 +158,8 @@ internal class AudioDecoder(
                 checkCanceled()
             }
         }
+        timings?.recordInput(if (sampleSize > 0) 1 else 0)
         firstSampleData = false
-        return true
     }
 
     fun checkCanceled(): Boolean {
@@ -163,30 +201,15 @@ internal class AudioDecoder(
     }
 
     fun readOutput(outputIndex: Int, bufferInfo: MediaCodec.BufferInfo = info): Boolean {
-        // Release every buffer, including empty ones, or the codec runs out of them.
-        try {
-            val outputBuffer = timings.measure(Stage.OUTPUT) { codec.getOutputBuffer(outputIndex) }
-            if (outputBuffer != null && bufferInfo.size > 0) {
-                outputBuffer.position(bufferInfo.offset)
-                outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
-                timings.measure(Stage.PCM) { write(outputBuffer, bufferInfo.size) }
-            }
-        } finally {
-            timings.measure(Stage.OUTPUT) { codec.releaseOutputBuffer(outputIndex, false) }
-        }
+        val ended = output.read(outputIndex, bufferInfo)
         if (doneReading) {
             inputDoneAt = SystemClock.uptimeMillis()
         }
-        return bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+        return ended
     }
 
-    private fun write(outputBuffer: ByteBuffer, size: Int) {
-        if (chunk.size < size) {
-            chunk = ByteArray(size)
-        }
-        outputBuffer.get(chunk, 0, size)
-        pcm.append(chunk, size)
-    }
+    fun readOutput(outputIndex: Int, infos: ArrayDeque<MediaCodec.BufferInfo>): Boolean =
+        output.read(outputIndex, infos)
 
     private companion object {
         const val TAG = "AudioDecoder"
@@ -195,5 +218,6 @@ internal class AudioDecoder(
         const val MAX_OUTPUT_BATCH = 16
         const val AAC_CONFIG_SIZE = 2
         const val EOS_TIMEOUT_MS = 2000L
+        const val AAC_MIME = "audio/mp4a-latm"
     }
 }

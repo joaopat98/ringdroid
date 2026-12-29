@@ -24,6 +24,28 @@ internal class LoadTimings(private val clock: () -> Long = System::nanoTime) {
     private val nanos = LongArray(Stage.entries.size)
     var codecName = "Unknown"
     var decoderMode = "Polling"
+    var groupedOutputRequested = false
+    var inputPackets = 0L
+        private set
+    var inputSubmissions = 0L
+        private set
+    var maxInputPackets = 0
+        private set
+    var outputBuffers = 0L
+        private set
+    var groupedOutputBuffers = 0L
+        private set
+
+    fun recordInput(packets: Int) {
+        inputPackets += packets
+        inputSubmissions++
+        maxInputPackets = maxOf(maxInputPackets, packets)
+    }
+
+    fun recordOutput(grouped: Boolean) {
+        outputBuffers++
+        if (grouped) groupedOutputBuffers++
+    }
 
     fun now(): Long = clock()
 
@@ -43,6 +65,10 @@ internal class LoadTimings(private val clock: () -> Long = System::nanoTime) {
             appendLine("Total: ${seconds(total)} s")
             appendLine("Decoder: $codecName")
             appendLine("Buffer mode: $decoderMode")
+            appendLine("Input packets: $inputPackets; submissions: $inputSubmissions")
+            appendLine("Largest input batch: $maxInputPackets packets")
+            appendLine("Grouped output requested: $groupedOutputRequested")
+            appendLine("Output buffers: $outputBuffers; grouped: $groupedOutputBuffers")
             appendLine()
             for (stage in Stage.entries) {
                 appendLine("${stage.label}: ${seconds(nanos[stage.ordinal])} s")

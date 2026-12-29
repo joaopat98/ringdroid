@@ -53,6 +53,9 @@ jobs:
   aac-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      matrix:
+        api: [34, 36]
     steps:
       - name: Checkout repo
         uses: actions/checkout@v7
@@ -72,10 +75,10 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run AAC regressions on Android 16
+      - name: Run AAC regressions
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 36
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           disable-animations: true
@@ -85,7 +88,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: android-test-reports
+          name: android-test-reports-${{ matrix.api }}
           path: |
             app/build/reports/androidTests/**
             app/build/outputs/androidTest-results/**

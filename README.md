@@ -32,7 +32,7 @@ Requires Android 7.0 or newer.
 You need JDK 17 or newer and the Android SDK.
 
 ```sh
-./gradlew assembleDebug    # app/build/outputs/apk/debug, org.thayyil.ringdroid.asyncdiagnostic
+./gradlew assembleDebug    # app/build/outputs/apk/debug, org.thayyil.ringdroid.batchdiagnostic
 ./gradlew assembleRelease  # app/build/outputs/apk/release, unsigned
 ```
 

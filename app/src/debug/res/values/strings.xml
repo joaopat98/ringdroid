@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="ringdroid_app_name" translatable="false">Ringdroid Async AAC</string>
+    <string name="ringdroid_app_name" translatable="false">Ringdroid Batched AAC</string>
 </resources>
