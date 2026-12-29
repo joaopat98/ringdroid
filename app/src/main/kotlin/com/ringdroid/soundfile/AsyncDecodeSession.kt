@@ -14,7 +14,7 @@ import java.util.concurrent.CountDownLatch
 /** Serializes extractor, codec and PCM access on one callback thread, without buffer polling. */
 internal class AsyncDecodeSession(
     private val codec: MediaCodec,
-    private val decoder: AudioDecoder,
+    decoder: AudioDecoder,
 ) {
     private val thread = HandlerThread(THREAD_NAME)
     private lateinit var handler: Handler
