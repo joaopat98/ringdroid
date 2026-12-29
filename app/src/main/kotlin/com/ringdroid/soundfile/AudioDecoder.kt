@@ -10,7 +10,7 @@ import com.ringdroid.util.LoadTimings.Stage
 import com.ringdroid.util.measure
 import java.nio.ByteBuffer
 
-/** Feeds an extractor's selected track through a started codec into a [PcmFile]. */
+/** Feeds an extractor's selected track through a codec into a [PcmFile]. */
 internal class AudioDecoder(
     private val extractor: MediaExtractor,
     private val codec: MediaCodec,
@@ -21,20 +21,39 @@ internal class AudioDecoder(
 ) {
     /** The decoder's output format, if it reported one. */
     var outputFormat: MediaFormat? = null
-        private set
 
     private val info = MediaCodec.BufferInfo()
     private var chunk = ByteArray(0)
     private var totalSizeRead = 0L
-    private var doneReading = false
+    var doneReading = false
+        private set
     private var firstSampleData = true
     private var inputDoneAt = 0L
-    private var canceled = false
+    var canceled = false
+        private set
     private var timings: LoadTimings? = null
 
     /** Decodes to the end of the stream. Returns false if the listener canceled. */
-    fun run(timings: LoadTimings? = null): Boolean {
+    fun run(
+        format: MediaFormat,
+        timings: LoadTimings? = null,
+        asynchronous: Boolean = true,
+    ): Boolean {
         this.timings = timings
+        val useCallbacks = isAac && asynchronous
+        timings?.decoderMode = if (useCallbacks) "Asynchronous callbacks" else "Polling"
+        return if (useCallbacks) {
+            AsyncDecodeSession(codec, this).run(format, timings)
+        } else {
+            timings.measure(Stage.SETUP) {
+                codec.configure(format, null, null, 0)
+                codec.start()
+            }
+            runPolling()
+        }
+    }
+
+    private fun runPolling(): Boolean {
         var finished = false
         while (!finished && !canceled) {
             // Fill available input slots without waiting for one output per input packet.
@@ -55,10 +74,13 @@ internal class AudioDecoder(
 
     private fun feedInput(): Boolean {
         val inputIndex = timings.measure(Stage.INPUT) { codec.dequeueInputBuffer(0L) }
+        return inputIndex >= 0 && feedInput(inputIndex)
+    }
+
+    /** Uses an owned buffer supplied by polling or an asynchronous callback. */
+    fun feedInput(inputIndex: Int): Boolean {
         val inputBuffer =
-            timings.measure(Stage.INPUT) {
-                if (inputIndex >= 0) codec.getInputBuffer(inputIndex) else null
-            } ?: return false
+            timings.measure(Stage.INPUT_ACCESS) { codec.getInputBuffer(inputIndex) } ?: return false
         inputBuffer.clear()
         val sampleSize = timings.measure(Stage.EXTRACTOR) {
             extractor.readSampleData(inputBuffer, 0)
@@ -69,11 +91,13 @@ internal class AudioDecoder(
                 // that the codec has already been configured with, so skip it.
                 timings.measure(Stage.EXTRACTOR) { extractor.advance() }
                 totalSizeRead += sampleSize
-                timings.measure(Stage.INPUT) { codec.queueInputBuffer(inputIndex, 0, 0, 0, 0) }
+                timings.measure(Stage.INPUT_QUEUE) {
+                    codec.queueInputBuffer(inputIndex, 0, 0, 0, 0)
+                }
             }
 
             sampleSize < 0 -> {
-                timings.measure(Stage.INPUT) {
+                timings.measure(Stage.INPUT_QUEUE) {
                     codec.queueInputBuffer(
                         inputIndex,
                         0,
@@ -88,16 +112,21 @@ internal class AudioDecoder(
 
             else -> {
                 val time = timings.measure(Stage.EXTRACTOR) { extractor.sampleTime }
-                timings.measure(Stage.INPUT) {
+                timings.measure(Stage.INPUT_QUEUE) {
                     codec.queueInputBuffer(inputIndex, 0, sampleSize, time, 0)
                 }
                 timings.measure(Stage.EXTRACTOR) { extractor.advance() }
                 totalSizeRead += sampleSize
-                canceled = listener?.reportProgress(totalSizeRead.toDouble() / fileSize) == true
+                checkCanceled()
             }
         }
         firstSampleData = false
         return true
+    }
+
+    fun checkCanceled(): Boolean {
+        canceled = canceled || listener?.reportProgress(totalSizeRead.toDouble() / fileSize) == true
+        return canceled
     }
 
     // Returns true at the end of the stream.
@@ -133,14 +162,14 @@ internal class AudioDecoder(
         return finished
     }
 
-    private fun readOutput(outputIndex: Int): Boolean {
+    fun readOutput(outputIndex: Int, bufferInfo: MediaCodec.BufferInfo = info): Boolean {
         // Release every buffer, including empty ones, or the codec runs out of them.
         try {
             val outputBuffer = timings.measure(Stage.OUTPUT) { codec.getOutputBuffer(outputIndex) }
-            if (outputBuffer != null && info.size > 0) {
-                outputBuffer.position(info.offset)
-                outputBuffer.limit(info.offset + info.size)
-                timings.measure(Stage.PCM) { write(outputBuffer) }
+            if (outputBuffer != null && bufferInfo.size > 0) {
+                outputBuffer.position(bufferInfo.offset)
+                outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
+                timings.measure(Stage.PCM) { write(outputBuffer, bufferInfo.size) }
             }
         } finally {
             timings.measure(Stage.OUTPUT) { codec.releaseOutputBuffer(outputIndex, false) }
@@ -148,15 +177,15 @@ internal class AudioDecoder(
         if (doneReading) {
             inputDoneAt = SystemClock.uptimeMillis()
         }
-        return info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+        return bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
     }
 
-    private fun write(outputBuffer: ByteBuffer) {
-        if (chunk.size < info.size) {
-            chunk = ByteArray(info.size)
+    private fun write(outputBuffer: ByteBuffer, size: Int) {
+        if (chunk.size < size) {
+            chunk = ByteArray(size)
         }
-        outputBuffer.get(chunk, 0, info.size)
-        pcm.append(chunk, info.size)
+        outputBuffer.get(chunk, 0, size)
+        pcm.append(chunk, size)
     }
 
     private companion object {

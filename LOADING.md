@@ -1,5 +1,27 @@
 # Long audio loading
 
+## Asynchronous AAC test
+
+The `async-aac-loading` branch builds **Ringdroid Async AAC**, a separate app
+(`org.thayyil.ringdroid.asyncdiagnostic`). AAC input/output buffers arrive through
+callbacks on a dedicated handler thread, instead of repeated dequeue calls.
+Other audio formats retain the polling decoder. The default AAC codec is unchanged.
+
+The timing dialog identifies the buffer mode and separates polling for input,
+getting an input buffer, and submitting compressed packets. Callback waits and
+codec work between callbacks appear under "Other / scheduling". Timings are wall
+time in application calls, not a CPU profile of the decoder.
+
+The callback thread serializes input, output, progress and PCM writes. On success,
+cancellation or failure it is joined before the codec, extractor or PCM file is
+released. A watchdog checks cancellation even if no more buffers arrive, and a
+30-second stall fails rather than silently accepting an incomplete decode.
+
+The Android 16 emulator job compares every PCM sample and waveform frame with
+the polling path, checks cancellation and failure cleanup, and runs the existing
+AAC export/round-trip tests. The performance impact on the Phone (2a) still needs
+measurement with the same 20-minute file.
+
 ## Diagnostic APK
 
 The `diagnose-aac-loading` branch builds a separate **Ringdroid Diagnostics** app

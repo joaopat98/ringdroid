@@ -21,7 +21,10 @@ import kotlin.math.sqrt
  * Decoded 16-bit PCM audio, either decoded from a file into a memory-mapped temp file or recorded
  * from the microphone. Samples are interleaved: {s1c1, s1c2, ..., s1cM, s2c1, ...}.
  */
-class SoundFile private constructor(private val timings: LoadTimings? = null) {
+class SoundFile private constructor(
+    private val timings: LoadTimings? = null,
+    private val asynchronous: Boolean = true,
+) {
     /** Return true from [reportProgress] to cancel loading or stop recording. */
     fun interface ProgressListener {
         // Loading reports a fraction between 0 and 1; recording reports elapsed seconds.
@@ -84,12 +87,10 @@ class SoundFile private constructor(private val timings: LoadTimings? = null) {
             sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
             codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(format, null, null, 0)
-            codec.start()
             timings?.codecName = codec.name
             timings?.record(Stage.SETUP, setupStarted)
 
-            decodeToFile(cacheDir, extractor, codec, mime, fileSize)
+            decodeToFile(cacheDir, extractor, codec, format, fileSize)
         } finally {
             if (codec != null) {
                 try {
@@ -106,7 +107,7 @@ class SoundFile private constructor(private val timings: LoadTimings? = null) {
         cacheDir: File,
         extractor: MediaExtractor,
         codec: MediaCodec,
-        mime: String,
+        format: MediaFormat,
         fileSize: Long,
     ) {
         // Decode to end of stream, regardless of the duration reported by the container.
@@ -116,13 +117,13 @@ class SoundFile private constructor(private val timings: LoadTimings? = null) {
             AudioDecoder(
                 extractor,
                 codec,
-                mime == AAC_MIME,
+                format.getString(MediaFormat.KEY_MIME) == AAC_MIME,
                 fileSize,
                 progressListener,
                 pcm,
             )
         val decodeStarted = SystemClock.elapsedRealtime()
-        if (decoder.run(timings)) {
+        if (decoder.run(format, timings, asynchronous)) {
             val decodeMs = SystemClock.elapsedRealtime() - decodeStarted
             decoder.outputFormat?.let {
                 sampleRate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -212,6 +213,7 @@ class SoundFile private constructor(private val timings: LoadTimings? = null) {
             fileName: String,
             progressListener: ProgressListener?,
             timings: LoadTimings?,
+            asynchronous: Boolean = true,
         ): SoundFile? {
             val file = File(fileName)
             if (!file.exists()) {
@@ -220,7 +222,7 @@ class SoundFile private constructor(private val timings: LoadTimings? = null) {
             if (!isFilenameSupported(file.name.lowercase(Locale.ROOT))) {
                 return null
             }
-            val soundFile = SoundFile(timings)
+            val soundFile = SoundFile(timings, asynchronous)
             soundFile.progressListener = progressListener
             var loaded = false
             try {

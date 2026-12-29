@@ -10,6 +10,8 @@ internal class LoadTimings(private val clock: () -> Long = System::nanoTime) {
         SETUP("Open track and decoder"),
         EXTRACTOR("Read compressed packets"),
         INPUT("Decoder input calls"),
+        INPUT_ACCESS("Get input buffers"),
+        INPUT_QUEUE("Submit compressed packets"),
         OUTPUT("Decoder output calls / waiting"),
         PCM("Copy/write decoded audio"),
         WAVEFORM("Map audio and scan waveform"),
@@ -21,6 +23,7 @@ internal class LoadTimings(private val clock: () -> Long = System::nanoTime) {
     private var finished: Long? = null
     private val nanos = LongArray(Stage.entries.size)
     var codecName = "Unknown"
+    var decoderMode = "Polling"
 
     fun now(): Long = clock()
 
@@ -39,6 +42,7 @@ internal class LoadTimings(private val clock: () -> Long = System::nanoTime) {
         return buildString {
             appendLine("Total: ${seconds(total)} s")
             appendLine("Decoder: $codecName")
+            appendLine("Buffer mode: $decoderMode")
             appendLine()
             for (stage in Stage.entries) {
                 appendLine("${stage.label}: ${seconds(nanos[stage.ordinal])} s")

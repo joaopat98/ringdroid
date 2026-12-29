@@ -30,8 +30,8 @@ android {
         }
 
         getByName("debug") {
-            applicationIdSuffix = ".diagnostic"
-            versionNameSuffix = "-loading-diagnostics"
+            applicationIdSuffix = ".asyncdiagnostic"
+            versionNameSuffix = "-async-aac-test"
         }
     }
 
